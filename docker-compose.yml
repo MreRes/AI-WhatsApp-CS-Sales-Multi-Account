@@ -1,0 +1,49 @@
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" } # docker logs grow forever otherwise
+
+services:
+  gowa:
+    # v10.6.1, pinned by digest. To upgrade: docker pull ...:latest, test, then paste the new digest.
+    image: aldinokemal2104/go-whatsapp-web-multidevice@sha256:3c5945df62da438668335d9cac6769f1e6eb1cb73098171af7a0ca5c4f8d3804
+    # The bot only reads text: skip media downloads and every webhook event except new messages.
+    command: rest --auto-download-media=false --ignore-status-media=true --webhook-events=message
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000" # dashboard for QR login; expose via reverse proxy only if needed
+    environment:
+      APP_BASIC_AUTH: ${GOWA_BASIC_AUTH}
+      APP_OS: ${GOWA_DEVICE_NAME:-CS Bot}
+      APP_TIMEZONE: Asia/Jakarta
+      WHATSAPP_WEBHOOK: http://bot:8080/webhook
+      WHATSAPP_WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+    volumes:
+      - gowa_data:/app/storages # WA sessions: back this up, losing it = re-scan every QR
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 30s
+    logging: *logging
+    mem_limit: 256m
+
+  bot:
+    image: node:24-alpine
+    command: node server.js
+    working_dir: /app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      GOWA_URL: http://gowa:3000
+      DATA_DIR: /data
+      NODE_NO_WARNINGS: "1"
+    volumes:
+      - ./bot:/app:ro # edit bot/accounts.json + bot/knowledge/* live, no rebuild
+      - bot_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 30s
+    logging: *logging
+    mem_limit: 128m
+
+volumes:
+  gowa_data:
+  bot_data:
